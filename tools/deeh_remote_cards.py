@@ -163,10 +163,10 @@ def capa():
 def instalar():
     img = base()
     header(img, 1, "Baixe e instale")
-    steps(img, [("Baixe o instalador", "Link logo acima. É o arquivo DeehRemote-Setup.exe."),
+    steps(img, [("Baixe o instalador", "É o DeehRemote-Instalar.exe, anexado aqui no canal. Ele baixa o resto."),
                 ("Se o Windows reclamar", "Clique em \"Mais informações\" e depois em \"Executar assim mesmo\"."),
-                ("Instale", "Aceite os termos e clique em Instalar. Se o Windows pedir permissão, "
-                            "permita (é o firewall). O app abre sozinho.")])
+                ("Instale", "Quando terminar de baixar, o instalador abre. Aceite os termos e clique em Instalar. "
+                            "Se o Windows pedir permissão, permita.")])
     box = (600, 150, 1140, 600)
     d = ImageDraw.Draw(img)
     d.rounded_rectangle(box, 10, fill=(0, 90, 158))
@@ -176,7 +176,7 @@ def instalar():
         d.text((640, 250 + i * 30), line, font=font(24, "Medium"), fill=(220, 235, 250))
     d.text((640, 330), "Mais informações", font=font(26, "SemiBold"), fill="white")
     d.line((640, 362, 812, 362), fill="white", width=2)
-    d.text((640, 400), "Aplicativo: DeehRemote-Setup.exe", font=font(22, "Medium"), fill=(200, 222, 245))
+    d.text((640, 400), "Aplicativo: DeehRemote-Instalar.exe", font=font(22, "Medium"), fill=(200, 222, 245))
     button(img, (660, 510, 900, 566), "Executar assim mesmo", glow=True)
     d.rectangle((920, 510, 1110, 566), outline="white", width=2)
     d.text((1015, 538), "Não executar", font=font(24, "SemiBold"), fill="white", anchor="mm")

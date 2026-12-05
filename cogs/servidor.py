@@ -6,7 +6,6 @@
   Quem entra nele ganha uma sala trancada só sua; o dono convida amigos com /sala.
   A sala é apagada quando fica vazia.
 """
-import asyncio
 import logging
 import re
 
@@ -60,16 +59,13 @@ class Servidor(commands.Cog):
 
     def __init__(self, bot):
         self.bot = bot
-        self.locks: dict[int, asyncio.Lock] = {}
 
     async def cog_load(self):
         self.bot.add_dynamic_items(VerifyButton)
         self.cleanup.start()
-        self.personal_sync.start()
 
     async def cog_unload(self):
         self.cleanup.cancel()
-        self.personal_sync.cancel()
 
     async def my_room(self, interaction: discord.Interaction) -> discord.VoiceChannel:
         for table in ("personal_rooms", "private_rooms"):
@@ -79,147 +75,6 @@ class Servidor(commands.Cog):
             if channel:
                 return channel
         raise UserError("Você não está numa sala privada. Entre em ➕ Criar sala pra ganhar a sua.")
-
-    # ------------------------------------------------------------ times do servidor
-    # Config do servidor: "privados:cat" = ID da categoria; "privados:roles" = IDs dos cargos do time (vírgula).
-    # Vários times: config "times" = "cargos:categoria_de_voz_do_time:categoria_tierlist" separados por ";".
-    # "cargos" = IDs separados por vírgula (ex.: Titular e Reserva do time); quem tem qualquer um é do time.
-    async def teams(self, guild: discord.Guild) -> list[tuple]:
-        raw = await self.bot.db.get_config(guild.id, "times")
-        out = []
-        if raw:
-            for part in str(raw).split(";"):
-                bits = part.split(":")
-                if len(bits) == 3 and all(bits):
-                    ids = frozenset(int(r) for r in bits[0].split(",") if r)
-                    out.append((ids, guild.get_channel(int(bits[1])), guild.get_channel(int(bits[2]))))
-            return [t for t in out if t[1] is not None]
-        cat_id = await self.bot.db.get_config(guild.id, "privados:cat")
-        roles = await self.bot.db.get_config(guild.id, "privados:roles")
-        category = guild.get_channel(int(cat_id)) if cat_id else None
-        if category is None or not roles:
-            return []
-        tcat = await self.tier_category(guild)
-        return [(frozenset({int(r)}), category, tcat) for r in str(roles).split(",") if r]
-
-    @staticmethod
-    def team_of(member: discord.Member, teams):
-        ids = {r.id for r in member.roles}
-        return next((t for t in teams if t[0] & ids), None)
-
-    def guild_lock(self, guild_id: int) -> asyncio.Lock:
-        # uma sincronização por vez em cada servidor (evita criar a mesma sala duas vezes)
-        if guild_id not in self.locks:
-            self.locks[guild_id] = asyncio.Lock()
-        return self.locks[guild_id]
-
-    async def sync_member(self, member: discord.Member, teams):
-        async with self.guild_lock(member.guild.id):
-            await self._sync_member(member, teams)
-
-    async def _sync_member(self, member: discord.Member, teams):
-        """Mantém o canal de tier list do jogador no time certo.
-        As salas de voz agora são sob demanda (➕ Criar sala): a sala fixa antiga, se existir, é apagada."""
-        if member.bot or not teams:
-            return
-        team = self.team_of(member, teams)
-        await self._sync_tier(member, team[2] if team else None)
-        row = await self.bot.db.fetchone("SELECT channel_id FROM personal_rooms WHERE guild_id=? AND owner_id=?",
-                                         (member.guild.id, member.id))
-        if row:
-            room = member.guild.get_channel(row["channel_id"])
-            if room is not None and room.members:
-                return  # tem gente dentro: apaga na próxima volta
-            await self.bot.db.execute("DELETE FROM personal_rooms WHERE channel_id=?", (row["channel_id"],))
-            if room:
-                try:
-                    await room.delete(reason="Salas fixas viraram sob demanda")
-                except discord.HTTPException:
-                    pass
-
-    # ------------------------------------------------------------ canal de tier list de cada jogador
-    # Config "tierlist:cat" = ID da categoria. Mesmos cargos dos privados. Só o dono posta; o time lê e reage.
-    async def tier_category(self, guild: discord.Guild):
-        cat_id = await self.bot.db.get_config(guild.id, "tierlist:cat")
-        return guild.get_channel(int(cat_id)) if cat_id else None
-
-    @staticmethod
-    def tier_overwrites(member: discord.Member, tcat):
-        overwrites = {}
-        for target, ow in tcat.overwrites.items():
-            ow = discord.PermissionOverwrite(**dict(ow))
-            if isinstance(target, discord.Role):  # o time lê e reage, mas não escreve no canal dos outros
-                ow.update(send_messages=False, create_public_threads=False, send_messages_in_threads=False)
-            overwrites[target] = ow
-        overwrites[member] = discord.PermissionOverwrite(view_channel=True, send_messages=True, attach_files=True,
-                                                         embed_links=True, manage_messages=True,
-                                                         read_message_history=True)
-        overwrites[member.guild.me] = discord.PermissionOverwrite(view_channel=True, send_messages=True,
-                                                                  manage_channels=True)
-        return overwrites
-
-    async def _sync_tier(self, member: discord.Member, tcat):
-        """tcat = categoria de tier list do time do jogador (None = não é de nenhum time)."""
-        is_team = tcat is not None
-        row = await self.bot.db.fetchone("SELECT channel_id FROM tier_channels WHERE guild_id=? AND owner_id=?",
-                                         (member.guild.id, member.id))
-        channel = member.guild.get_channel(row["channel_id"]) if row else None
-        if is_team and channel is not None and channel.category_id != tcat.id:  # trocou de time: leva a tier list
-            try:
-                await channel.edit(category=tcat, overwrites=self.tier_overwrites(member, tcat),
-                                   reason="Trocou de time")
-            except discord.HTTPException as e:
-                log.warning("Falha ao mover tier list de %s: %s", member, e)
-        elif is_team and channel is None:
-            overwrites = self.tier_overwrites(member, tcat)
-            try:
-                channel = await member.guild.create_text_channel(
-                    f"📝・{member.display_name}"[:100], category=tcat, overwrites=overwrites,
-                    topic=f"Tier list de {member.display_name}. Só {member.display_name} posta aqui; o time comenta "
-                          f"com reações.", reason="Tier list do jogador")
-                await self.bot.db.execute("INSERT OR REPLACE INTO tier_channels (channel_id, guild_id, owner_id) "
-                                          "VALUES (?,?,?)", (channel.id, member.guild.id, member.id))
-                log.info("Canal de tier list criado para %s", member)
-            except discord.HTTPException as e:
-                log.warning("Falha ao criar tier list de %s: %s", member, e)
-        # quem não tem o cargo continua com a tier list que pediu (/tierlist criar); só some se sair do servidor
-
-    async def ensure_tier(self, member: discord.Member):
-        """Canal de tier list sob demanda (/tierlist criar). Devolve o canal ou None se não há categoria."""
-        teams = await self.teams(member.guild)
-        team = self.team_of(member, teams)
-        tcat = (team[2] if team else None) or await self.tier_category(member.guild) \
-            or next((t[2] for t in teams if t[2]), None)
-        if tcat is None:
-            return None
-        async with self.guild_lock(member.guild.id):
-            await self._sync_tier(member, tcat)
-        row = await self.bot.db.fetchone("SELECT channel_id FROM tier_channels WHERE guild_id=? AND owner_id=?",
-                                         (member.guild.id, member.id))
-        return member.guild.get_channel(row["channel_id"]) if row else None
-
-    async def sync_guild(self, guild: discord.Guild):
-        teams = await self.teams(guild)
-        if not teams:
-            return
-        async with self.guild_lock(guild.id):
-            for member in guild.members:
-                await self._sync_member(member, teams)
-            # faxina da tier list: canais que não são de alguém do time
-            for tcat in {t[2].id: t[2] for t in teams if t[2]}.values():
-                rows = await self.bot.db.fetchall("SELECT channel_id FROM tier_channels WHERE guild_id=?", (guild.id,))
-                tracked = {r["channel_id"] for r in rows}
-                for channel in tcat.text_channels:
-                    if channel.id not in tracked:
-                        try:
-                            await channel.delete(reason="Tier list sem dono do time")
-                        except discord.HTTPException:
-                            pass
-
-    @commands.Cog.listener()
-    async def on_member_update(self, before: discord.Member, after: discord.Member):
-        if before.roles != after.roles:
-            await self.sync_member(after, await self.teams(after.guild))
 
     @commands.Cog.listener()
     async def on_member_join(self, member: discord.Member):
@@ -233,32 +88,6 @@ class Servidor(commands.Cog):
                 await member.add_roles(role, reason="Cargo automático de entrada")
             except discord.HTTPException as e:
                 log.warning("Não consegui dar o cargo automático: %s", e)
-
-    @commands.Cog.listener()
-    async def on_member_remove(self, member: discord.Member):
-        for table in ("personal_rooms", "tier_channels"):
-            row = await self.bot.db.fetchone(f"SELECT channel_id FROM {table} WHERE guild_id=? AND owner_id=?",
-                                             (member.guild.id, member.id))
-            if row:
-                await self.bot.db.execute(f"DELETE FROM {table} WHERE channel_id=?", (row["channel_id"],))
-                room = member.guild.get_channel(row["channel_id"])
-                if room:
-                    try:
-                        await room.delete(reason="Saiu do servidor")
-                    except discord.HTTPException:
-                        pass
-
-    @tasks.loop(minutes=10)
-    async def personal_sync(self):
-        for guild in self.bot.guilds:
-            try:
-                await self.sync_guild(guild)
-            except Exception:
-                log.exception("Falha ao sincronizar privados de %s", guild)
-
-    @personal_sync.before_loop
-    async def before_personal_sync(self):
-        await self.bot.wait_until_ready()
 
     # ------------------------------------------------------------ criar / apagar
     @commands.Cog.listener()

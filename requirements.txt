@@ -4,4 +4,3 @@ aiosqlite>=0.20
 python-dotenv>=1.0
 tzdata
 Pillow>=10.1
-numpy

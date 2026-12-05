@@ -1,7 +1,6 @@
 """Transforma o servidor dos times no XABLAU (servidor de amigos), mantendo o que o bot faz.
 
 - apaga as áreas dos times (divisores ━━━━, categorias "TIME · ..." e seus canais) e os cargos de time;
-- cria a categoria 📝 TIER LIST e leva para ela os canais de tier list que já existem;
 - põe 🎬・clipes e ➕ Criar sala na 🎮 RESENHA e apaga o divisor vazio dela;
 - nome, ícone e textos sem Bloom; 📜・regras vira 👋・boas-vindas, o único canal que quem acabou de entrar vê,
   com as regras, os menus de cargo (rota, jogos, avisos e cor) e o botão "Bora!" que libera o servidor.
@@ -32,7 +31,6 @@ H = {"Authorization": "Bot " + os.environ["DISCORD_TOKEN"], "User-Agent": "Disco
      "Content-Type": "application/json",
      "X-Audit-Log-Reason": urllib.parse.quote("XABLAU: servidor de amigos")}
 VIEW, SEND, HISTORY, REACT = 1 << 10, 1 << 11, 1 << 16, 1 << 6
-NO_WRITE = SEND | (1 << 35) | (1 << 38)  # enviar, criar tópico público, falar em tópicos
 
 # grupo: (texto do menu, quantos pode marcar, [(emoji, nome, cor, mencionável)])
 GRUPOS = {
@@ -62,13 +60,16 @@ REGRAS = (
     "👇 **Escolhe teus cargos nos menus** (dá pra trocar quando quiser) e aperta **Bora!** pra liberar o servidor.")
 REMOTE_CARGO = "📱 Deeh Remote"
 REMOTE_CANAL = "📱・deeh-remote"
-# Link do instalador (Drive) fica no .env, porque o repositório é público e a sala é só pra quem é de casa.
-# Para atualizar o instalador sem trocar o link, use "Gerenciar versões" no arquivo do Drive.
-REMOTE_LINK = os.environ.get("DEEH_REMOTE_LINK", "")
+# O instalador completo fica nas releases do Dev-Deeh/deeh-remote-download (o app só funciona com a chave RR1-).
+# Versão nova: publique outra release com o arquivo DeehRemote-Setup.exe; o link e o instalador pequeno não mudam.
+REMOTE_LINK = "https://github.com/Dev-Deeh/deeh-remote-download/releases/latest/download/DeehRemote-Setup.exe"
+# instalador pequeno (66 KB) anexado no canal; é compilado no projeto rift-remote (instalador/baixador)
+REMOTE_INSTALAR = os.environ.get("DEEH_REMOTE_INSTALAR",
+                                 os.path.expanduser("~/Projetos/rift-remote/dist/DeehRemote-Instalar.exe"))
 REMOTE_TEXTO = (
     "Controla o cliente do LoL pelo celular: aceita a partida, bane, escolhe, troca runas e feitiços. 💜\n\n"
     "**Como usar, em 4 passos** (as imagens estão logo abaixo):\n"
-    "**1.** Baixa no botão aqui embaixo e instala no PC.\n"
+    "**1.** Baixa o **DeehRemote-Instalar.exe** aqui embaixo e abre. Ele baixa a versão mais nova e instala.\n"
     "**2.** Copia o **código do PC** e manda no privado do Deeh. Ele te devolve a chave (RR1-...).\n"
     "**3.** Celular no mesmo Wi-Fi: aponta a câmera pro QR da janela.\n"
     "**4.** Pronto. Fila estourou, o celular toca. 🔔\n\n"
@@ -88,7 +89,9 @@ class multipart:
         for i, p in enumerate(paths):
             with open(p, "rb") as f:
                 parts.append(b"--" + b + f'\r\nContent-Disposition: form-data; name="files[{i}]"; '
-                             f'filename="{os.path.basename(p)}"\r\nContent-Type: image/png\r\n\r\n'.encode() + f.read())
+                             f'filename="{os.path.basename(p)}"\r\nContent-Type: '
+                             f'{"image/png" if p.endswith(".png") else "application/octet-stream"}\r\n\r\n'.encode()
+                             + f.read())
         self.data = b"\r\n".join(parts) + b"\r\n--" + b + b"--\r\n"
 
 
@@ -137,20 +140,17 @@ def of_team(cat):
 
 team_cats = [c for c in cats.values() if of_team(c)]
 team_cat_ids = {k["id"] for k in team_cats}
-tier_chans = [c for c in chans if c.get("parent_id") in team_cat_ids and "TIER LIST" in cats[c["parent_id"]]["name"]]
-to_delete = [c for c in chans if c.get("parent_id") in team_cat_ids and c not in tier_chans]
+to_delete = [c for c in chans if c.get("parent_id") in team_cat_ids]
 resenha = next(c for c in cats.values() if c["name"] == "🎮 RESENHA")
 resenha_div = next((c for c in cats.values() if c["name"].startswith("━") and "RESENHA" in c["name"]), None)
 topo = next((c for c in cats.values() if c["name"] in ("📌 BLOOM", f"📌 {NOME}")), None)
 staff = next(c for c in cats.values() if "STAFF" in c["name"])
 boas = next(c for c in chans if c["name"] in ("📜・regras", "👋・boas-vindas"))
 avisos = next(c for c in chans if c["name"] == "📢・avisos")
-base_ow = [o for o in resenha["permission_overwrites"] if o["id"] not in team_role_ids]
 
 print(f"{guild['name']} → {NOME}")
 print(f"Áreas dos times a apagar: {len(team_cats)} categorias, {len(to_delete)} canais")
 print(f"Cargos de time a apagar: {len(team_roles)}")
-print(f"Tier lists que vão para 📝 TIER LIST: {len(tier_chans)}")
 print("\nPassos:")
 
 # ---------------------------------------------------------------- nome e ícone
@@ -164,21 +164,6 @@ if guild.get("description"):
         print("    (a descrição só muda em servidor Comunidade:", str(e)[:80], ")")
 if topo and topo["name"] != f"📌 {NOME}":
     faz(f"categoria {topo['name']} → 📌 {NOME}", "PATCH", f"/channels/{topo['id']}", {"name": f"📌 {NOME}"})
-
-# ---------------------------------------------------------------- tier list
-tier_cat = next((c for c in cats.values() if c["name"] == "📝 TIER LIST"), None)
-if tier_cat is None:
-    tier_cat = faz("criar a categoria 📝 TIER LIST", "POST", f"/guilds/{G}/channels",
-                   {"name": "📝 TIER LIST", "type": 4, "permission_overwrites": base_ow}, fake={"id": "(nova)"})
-for c in tier_chans:
-    owner = next((o for o in c["permission_overwrites"] if o["type"] == 1 and o["id"] != me), None)
-    ow = [dict(o, deny=str(int(o["deny"]) | NO_WRITE), allow=str(int(o["allow"]) & ~NO_WRITE))
-          if o["type"] == 0 and o["id"] != G else o for o in base_ow]
-    if owner:
-        ow.append(owner)
-    ow.append({"id": me, "type": 1, "allow": str(VIEW | SEND | (1 << 4)), "deny": "0"})
-    faz(f"levar {c['name']} para 📝 TIER LIST", "PATCH", f"/channels/{c['id']}",
-        {"parent_id": tier_cat["id"], "permission_overwrites": ow})
 
 # ---------------------------------------------------------------- resenha
 names = {c["name"] for c in chans if c.get("parent_id") == resenha["id"]}
@@ -276,7 +261,7 @@ faz("postar a capa + link de download", "POST", f"/channels/{remote_ch['id']}/me
                  "image": {"url": "attachment://0-capa.png"}}],
      "components": [{"type": 1, "components": [{"type": 2, "style": 5, "label": "Baixar o Deeh Remote (PC)",
                                                 "emoji": {"name": "⬇️"}, "url": REMOTE_LINK}]}]},
-    [os.path.join(pasta, "0-capa.png")]))
+    [os.path.join(pasta, "0-capa.png"), REMOTE_INSTALAR]))
 for passo in ("1-instalar", "2-ativar", "3-celular", "4-pronto"):
     faz(f"postar o passo {passo}", "POST", f"/channels/{remote_ch['id']}/messages",
         multipart({}, [os.path.join(pasta, f"{passo}.png")]))
@@ -284,10 +269,9 @@ for passo in ("1-instalar", "2-ativar", "3-celular", "4-pronto"):
 # ---------------------------------------------------------------- ordem das categorias e config do bot
 if APLICAR:
     left = [c for c in call("GET", f"/guilds/{G}/channels") if c["type"] == 4]
-    left.sort(key=lambda c: (c["id"] == staff["id"], c["id"] == tier_cat["id"], c["position"]))
+    left.sort(key=lambda c: (c["id"] == staff["id"], c["position"]))
     call("PATCH", f"/guilds/{G}/channels", [{"id": c["id"], "position": i} for i, c in enumerate(left)])
     print("  ✔ ordenar categorias")
-    print(f"\nCONFIG times={amigos['id']}:{resenha['id']}:{tier_cat['id']} tierlist:cat={tier_cat['id']} "
-          f"ping:gratis={role_id['Jogos grátis']} ping:promos={role_id['Promoções']}")
+    print(f"\nCONFIG ping:gratis={role_id['Jogos grátis']} ping:promos={role_id['Promoções']}")
 else:
     print("\n(simulação: nada foi alterado. Rode com --aplicar para valer.)")
