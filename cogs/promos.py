@@ -71,6 +71,11 @@ class Promos(commands.Cog):
         rows = await self.bot.db.fetchall("SELECT guild_id, value FROM guild_config WHERE key=?", (key,))
         return [(r["guild_id"], self.bot.get_channel(int(r["value"]))) for r in rows]
 
+    async def ping(self, guild_id, kind):
+        """Menção do cargo de quem quer ser avisado (config "ping:gratis" / "ping:promos")."""
+        role_id = await self.bot.db.get_config(guild_id, f"ping:{kind}")
+        return f"<@&{role_id}>" if role_id else None
+
     # ------------------------------------------------------------ jogos grátis
     async def fetch_giveaways(self) -> list[dict]:
         games = await self.get_json(f"{GIVEAWAYS}?platform=pc&type=game&sort-by=date") or []
@@ -97,9 +102,11 @@ class Promos(commands.Cog):
             raw = await self.bot.db.get_config(guild_id, "gratis_seen")
             seen = set(json.loads(raw)) if raw else None
             new = items[:FIRST_RUN_POSTS] if seen is None else [g for g in items if str(g["id"]) not in seen][:6]
-            for g in reversed(new):
+            ping = await self.ping(guild_id, "gratis")
+            for i, g in enumerate(reversed(new)):
                 try:
-                    await channel.send(embed=giveaway_embed(g))
+                    await channel.send(content=ping if i == 0 else None, embed=giveaway_embed(g),
+                                       allowed_mentions=discord.AllowedMentions(roles=True))
                 except discord.HTTPException:
                     log.exception("Falha ao postar jogo grátis")
             keep = list(dict.fromkeys([str(g["id"]) for g in items] + list(seen or [])))[:500]
@@ -150,7 +157,8 @@ class Promos(commands.Cog):
             return
         for gid, ch in pending:
             try:
-                await ch.send(embed=embed)
+                await ch.send(content=await self.ping(gid, "promos"), embed=embed,
+                              allowed_mentions=discord.AllowedMentions(roles=True))
                 await self.bot.db.set_config(gid, "promos_last", today)
             except discord.HTTPException:
                 log.exception("Falha ao postar promoções")

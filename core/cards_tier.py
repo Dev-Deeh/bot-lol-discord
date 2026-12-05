@@ -74,7 +74,7 @@ def _render(owner_name, subtitle, tiers):
     d.rectangle((0, 0, 5, H), fill=ACCENT)
 
     d.rectangle((M, 50, M + 26, 52), fill=ACCENT)
-    tracked(d, (M + 38, 42), "TIER LIST · BLOOM WHITE", barlow(16), ACCENT, 3)
+    tracked(d, (M + 38, 42), "TIER LIST", barlow(16), ACCENT, 3)
     d.text((M, 140), fit(owner_name.upper(), bebas(72), W - 2 * M), font=bebas(72), fill=TEXT, anchor="ls")
     if subtitle:
         d.text((W - M, 136), subtitle, font=barlow(22, "Medium"), fill=MUTED, anchor="rs")

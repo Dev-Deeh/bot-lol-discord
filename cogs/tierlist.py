@@ -87,7 +87,7 @@ class TierList(commands.Cog):
         e = discord.Embed(title=f"📝 Tier list de {member.display_name}", description=subtitle or None, color=COLOR)
         e.set_author(name=member.display_name, icon_url=member.display_avatar.url)
         team = next((r.name.split(" ", 2)[-1] for r in member.roles
-                     if r.name.startswith(("🛡️ Titular ", "🔁 Reserva "))), "Bloom")
+                     if r.name.startswith(("🛡️ Titular ", "🔁 Reserva "))), member.guild.name)
         e.set_footer(text=f"{team} • reaja pra comentar")
         return e
 
@@ -255,8 +255,11 @@ class TierList(commands.Cog):
     @tierlist.command(name="criar", description="Monte sua tier list escrevendo os campeões de cada nível")
     async def tierlist_criar(self, interaction: discord.Interaction):
         channel = await self.channel_of(interaction.guild_id, interaction.user.id)
+        servidor = self.bot.get_cog("Servidor")
+        if channel is None and servidor is not None:
+            channel = await servidor.ensure_tier(interaction.user)
         if channel is None:
-            raise UserError("Você ainda não tem canal de tier list (ele é criado pra quem é do time).")
+            raise UserError("Este servidor não tem categoria de tier list configurada.")
         await interaction.response.send_modal(TierModal(self, channel))
 
 

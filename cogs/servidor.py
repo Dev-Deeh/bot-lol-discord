@@ -43,7 +43,8 @@ class VerifyButton(discord.ui.DynamicItem[discord.ui.Button], template=r"verify:
         except discord.Forbidden:
             return await interaction.response.send_message("⚠️ Não tenho permissão pra dar o cargo. Avise um admin.",
                                                            ephemeral=True)
-        await interaction.response.send_message(f"✅ Bem-vindo(a)! O servidor foi liberado pra você.", ephemeral=True)
+        await interaction.response.send_message(f"🚀 Bora! O {interaction.guild.name} tá liberado pra você.",
+                                                ephemeral=True)
 
 
 def owner_overwrite() -> discord.PermissionOverwrite:
@@ -181,13 +182,21 @@ class Servidor(commands.Cog):
                 log.info("Canal de tier list criado para %s", member)
             except discord.HTTPException as e:
                 log.warning("Falha ao criar tier list de %s: %s", member, e)
-        elif not is_team and row:
-            await self.bot.db.execute("DELETE FROM tier_channels WHERE channel_id=?", (row["channel_id"],))
-            if channel:
-                try:
-                    await channel.delete(reason="Saiu do time")
-                except discord.HTTPException:
-                    pass
+        # quem não tem o cargo continua com a tier list que pediu (/tierlist criar); só some se sair do servidor
+
+    async def ensure_tier(self, member: discord.Member):
+        """Canal de tier list sob demanda (/tierlist criar). Devolve o canal ou None se não há categoria."""
+        teams = await self.teams(member.guild)
+        team = self.team_of(member, teams)
+        tcat = (team[2] if team else None) or await self.tier_category(member.guild) \
+            or next((t[2] for t in teams if t[2]), None)
+        if tcat is None:
+            return None
+        async with self.guild_lock(member.guild.id):
+            await self._sync_tier(member, tcat)
+        row = await self.bot.db.fetchone("SELECT channel_id FROM tier_channels WHERE guild_id=? AND owner_id=?",
+                                         (member.guild.id, member.id))
+        return member.guild.get_channel(row["channel_id"]) if row else None
 
     async def sync_guild(self, guild: discord.Guild):
         teams = await self.teams(guild)
@@ -227,16 +236,17 @@ class Servidor(commands.Cog):
 
     @commands.Cog.listener()
     async def on_member_remove(self, member: discord.Member):
-        row = await self.bot.db.fetchone("SELECT channel_id FROM personal_rooms WHERE guild_id=? AND owner_id=?",
-                                         (member.guild.id, member.id))
-        if row:
-            await self.bot.db.execute("DELETE FROM personal_rooms WHERE channel_id=?", (row["channel_id"],))
-            room = member.guild.get_channel(row["channel_id"])
-            if room:
-                try:
-                    await room.delete(reason="Saiu do servidor")
-                except discord.HTTPException:
-                    pass
+        for table in ("personal_rooms", "tier_channels"):
+            row = await self.bot.db.fetchone(f"SELECT channel_id FROM {table} WHERE guild_id=? AND owner_id=?",
+                                             (member.guild.id, member.id))
+            if row:
+                await self.bot.db.execute(f"DELETE FROM {table} WHERE channel_id=?", (row["channel_id"],))
+                room = member.guild.get_channel(row["channel_id"])
+                if room:
+                    try:
+                        await room.delete(reason="Saiu do servidor")
+                    except discord.HTTPException:
+                        pass
 
     @tasks.loop(minutes=10)
     async def personal_sync(self):
