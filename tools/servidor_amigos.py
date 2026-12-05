@@ -57,7 +57,9 @@ REGRAS = (
     "**4.** Perdeu a ranked? Desabafa na 🎮 resenha, não na DM de ninguém. 😭\n"
     "**5.** Os [Termos](https://discord.com/terms) e as [Diretrizes](https://discord.com/guidelines) "
     "do Discord valem aqui também.\n\n"
-    "👇 **Escolhe teus cargos nos menus** (dá pra trocar quando quiser) e aperta **Bora!** pra liberar o servidor.")
+    "👇 **Escolhe teus cargos nos menus** (dá pra trocar quando quiser) e aperta **Bora!** pra liberar o servidor.\n"
+    "🔗 No **Bora!** o bot pede teu **Riot ID** (Nick#TAG) pra mostrar teu elo e tuas partidas. Não joga LoL? "
+    "Deixa vazio que entra igual.")
 REMOTE_CARGO = "📱 Deeh Remote"
 REMOTE_CANAL = "📱・deeh-remote"
 # O instalador completo fica nas releases do Dev-Deeh/deeh-remote-download (o app só funciona com a chave RR1-).

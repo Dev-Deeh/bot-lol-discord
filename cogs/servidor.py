@@ -35,15 +35,45 @@ class VerifyButton(discord.ui.DynamicItem[discord.ui.Button], template=r"verify:
         if role is None:
             return await interaction.response.send_message("⚠️ O cargo de verificação não existe mais. "
                                                            "Avise um admin.", ephemeral=True)
-        if role in interaction.user.roles:
-            return await interaction.response.send_message("Você já está verificado!", ephemeral=True)
-        try:
-            await interaction.user.add_roles(role, reason="Aceitou as regras")
-        except discord.Forbidden:
-            return await interaction.response.send_message("⚠️ Não tenho permissão pra dar o cargo. Avise um admin.",
-                                                           ephemeral=True)
-        await interaction.response.send_message(f"🚀 Bora! O {interaction.guild.name} tá liberado pra você.",
-                                                ephemeral=True)
+        linked = await interaction.client.db.fetchone(
+            "SELECT riot_id FROM accounts WHERE guild_id=? AND user_id=?", (interaction.guild_id, interaction.user.id))
+        if role in interaction.user.roles and linked:
+            return await interaction.response.send_message(
+                f"Você já tá dentro, com a conta **{linked['riot_id']}** vinculada. Pra trocar, usa `/vincular`.",
+                ephemeral=True)
+        # pede o Riot ID; quem já entrou e ainda não vinculou também cai aqui
+        await interaction.response.send_modal(RiotModal(role.id))
+
+
+class RiotModal(discord.ui.Modal, title="Bora! Só falta isso"):
+    riot = discord.ui.TextInput(label="Seu Riot ID do LoL (Nick#TAG)", required=False, max_length=40,
+                                placeholder="Ex.: Deeh#BR1 · não joga LoL? Deixa vazio e entra igual")
+
+    def __init__(self, role_id: int):
+        super().__init__()
+        self.role_id = role_id
+
+    async def on_submit(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        guild, member = interaction.guild, interaction.user
+        lines = []
+        role = guild.get_role(self.role_id)
+        if role and role not in member.roles:  # entra de qualquer jeito, antes de falar com a Riot
+            try:
+                await member.add_roles(role, reason="Apertou Bora! no boas-vindas")
+                lines.append(f"🚀 Bora! O **{guild.name}** tá liberado pra você.")
+            except discord.HTTPException:
+                lines.append("⚠️ Não consegui te liberar (falta permissão pro bot). Avisa um admin.")
+        text = (self.riot.value or "").strip()
+        lol = interaction.client.get_cog("Lol")
+        if text and lol:
+            ok, info = await lol.quick_link(guild, member, text)
+            lines.append(f"🔗 Conta **{info}** vinculada! Teu elo já aparece pro bot." if ok else
+                         f"😅 Não deu pra vincular agora: {info}\nSem problema, você já entrou. "
+                         f"Depois é só usar `/vincular Nick#TAG` ou apertar **Bora!** de novo.")
+        elif not text:
+            lines.append("Sem conta do LoL por enquanto. Quando quiser, aperta **Bora!** de novo ou usa `/vincular`.")
+        await interaction.followup.send("\n".join(lines) or "✅ Tudo certo!", ephemeral=True)
 
 
 def owner_overwrite() -> discord.PermissionOverwrite:

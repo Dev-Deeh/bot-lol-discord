@@ -56,6 +56,10 @@ CREATE TABLE IF NOT EXISTS tier_channels (channel_id INTEGER PRIMARY KEY, guild_
 
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 
+-- Riot ID digitado na entrada que não deu pra vincular porque a Riot falhou: o bot tenta de novo sozinho
+CREATE TABLE IF NOT EXISTS pending_links (
+    guild_id INTEGER, user_id INTEGER, riot_id TEXT, created_ts INTEGER, PRIMARY KEY (guild_id, user_id));
+
 -- elo de cada fila na hora da última partida postada (pra mostrar o PDL ganho no card)
 CREATE TABLE IF NOT EXISTS rank_snap (
     guild_id INTEGER, user_id INTEGER, queue TEXT, tier TEXT, rank TEXT, lp INTEGER,

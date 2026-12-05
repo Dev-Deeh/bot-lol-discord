@@ -80,9 +80,11 @@ class Lol(commands.Cog):
 
     async def cog_load(self):
         self.tracker.start()
+        self.pending.start()
 
     async def cog_unload(self):
         self.tracker.cancel()
+        self.pending.cancel()
 
     # ------------------------------------------------------------ helpers
     async def resolve(self, interaction: discord.Interaction, riot_id: str | None, membro=None):
@@ -114,6 +116,63 @@ class Lol(commands.Cog):
             (guild.id, member.id, puuid, riot_id, solo.get("tier"), solo.get("rank"), solo.get("leaguePoints"),
              solo.get("wins"), solo.get("losses"), ids[0] if ids else ""))
         await util.update_elo_role(guild, member, solo.get("tier"))
+
+    # ------------------------------------------------------------ vínculo na entrada (botão "Bora!")
+    async def quick_link(self, guild: discord.Guild, member: discord.Member, riot_id: str,
+                         retry: bool = True) -> tuple[bool, str]:
+        """Vincula sem a verificação do ícone (servidor de amigos). Nunca levanta erro: devolve (deu certo, texto).
+        Se a culpa for da Riot (fora do ar, chave vencida), guarda o Riot ID e tenta de novo sozinho depois."""
+        parsed = util.parse_riot_id(riot_id)
+        if not parsed:
+            return False, f"**{riot_id}** não tá no formato `Nick#TAG` (ex.: `Deeh#BR1`)."
+        try:
+            acc = await self.bot.riot.account_by_riot_id(*parsed)
+            if not acc:
+                return False, f"não achei a conta **{riot_id}** na Riot. Confere o nick e a tag."
+            taken = await self.bot.db.fetchone(
+                "SELECT user_id FROM accounts WHERE guild_id=? AND puuid=? AND user_id<>?",
+                (guild.id, acc["puuid"], member.id))
+            if taken:
+                return False, "essa conta já tá vinculada a outra pessoa do servidor."
+            nice_id = f"{acc['gameName']}#{acc['tagLine']}"
+            if not await self.bot.riot.summoner_by_puuid(acc["puuid"]):
+                return False, f"**{nice_id}** não tem perfil de LoL no servidor BR."
+            await self.save_account(guild, member, acc["puuid"], nice_id)
+            await self.bot.db.execute("DELETE FROM pending_links WHERE guild_id=? AND user_id=?",
+                                      (guild.id, member.id))
+            return True, nice_id
+        except Exception as e:  # Riot fora do ar, chave vencida, rede...
+            log.warning("Vínculo da entrada falhou (%s, %s): %s", member, riot_id, e)
+            if retry:
+                await self.bot.db.execute(
+                    "INSERT OR REPLACE INTO pending_links (guild_id, user_id, riot_id, created_ts) VALUES (?,?,?,?)",
+                    (guild.id, member.id, riot_id, int(time.time())))
+            return False, "a Riot não respondeu agora. Guardei seu Riot ID e vou tentar de novo sozinho."
+
+    @tasks.loop(minutes=15)
+    async def pending(self):
+        """Tenta de novo os vínculos que falharam por culpa da Riot (por até 3 dias)."""
+        for row in await self.bot.db.fetchall("SELECT * FROM pending_links"):
+            guild = self.bot.get_guild(row["guild_id"])
+            member = guild.get_member(row["user_id"]) if guild else None
+            if member is None or time.time() - row["created_ts"] > 3 * 86400:
+                await self.bot.db.execute("DELETE FROM pending_links WHERE guild_id=? AND user_id=?",
+                                          (row["guild_id"], row["user_id"]))
+                continue
+            ok, info = await self.quick_link(guild, member, row["riot_id"], retry=False)
+            if ok:
+                log.info("Vínculo pendente feito: %s → %s", member, info)
+                try:
+                    await member.send(f"✅ Consegui vincular sua conta **{info}** no **{guild.name}**!")
+                except discord.HTTPException:
+                    pass
+            elif "Riot não respondeu" not in info:  # erro que não vai se resolver sozinho
+                await self.bot.db.execute("DELETE FROM pending_links WHERE guild_id=? AND user_id=?",
+                                          (row["guild_id"], row["user_id"]))
+
+    @pending.before_loop
+    async def before_pending(self):
+        await self.bot.wait_until_ready()
 
     # ------------------------------------------------------------ /vincular
     @app_commands.command(name="vincular", description="Vincula sua conta da Riot ao Discord (com verificação)")
