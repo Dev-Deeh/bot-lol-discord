@@ -8,6 +8,7 @@ from discord import app_commands
 from discord.ext import commands
 from dotenv import load_dotenv
 
+from core import migracoes
 from core.cards import CardMaker
 from core.db import Database
 from core.ddragon import DDragon
@@ -63,6 +64,7 @@ class LolBot(commands.Bot):
 
     async def setup_hook(self):
         await self.db.connect()
+        await migracoes.aplicar(self.db)
         self.session = aiohttp.ClientSession()
         self.riot = RiotAPI(self.session, os.getenv("RIOT_API_KEY", ""),
                             os.getenv("RIOT_PLATFORM", "br1"), os.getenv("RIOT_REGION", "americas"))
