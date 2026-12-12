@@ -117,6 +117,38 @@ class Lol(commands.Cog):
              solo.get("wins"), solo.get("losses"), ids[0] if ids else ""))
         await util.update_elo_role(guild, member, solo.get("tier"))
 
+    # ------------------------------------------------------------ desvincular (comando ou saída do servidor)
+    async def unlink(self, guild_id: int, user_id: int):
+        """Apaga tudo que liga a pessoa à conta da Riot nesse servidor."""
+        for table in ("accounts", "pending_links", "rank_snap"):
+            await self.bot.db.execute(f"DELETE FROM {table} WHERE guild_id=? AND user_id=?", (guild_id, user_id))
+
+    @commands.Cog.listener()
+    async def on_raw_member_remove(self, payload: discord.RawMemberRemoveEvent):
+        """Saiu, foi expulso ou banido: para de mostrar as partidas. (raw: funciona mesmo fora do cache)"""
+        await self.unlink(payload.guild_id, payload.user.id)
+        log.info("%s saiu do servidor %s: conta da Riot desvinculada", payload.user, payload.guild_id)
+
+    async def has_left(self, guild: discord.Guild, user_id: int) -> bool:
+        """Só diz que saiu se o próprio Discord confirmar (erro de rede não desvincula ninguém)."""
+        if guild.get_member(user_id):
+            return False
+        try:
+            await guild.fetch_member(user_id)
+        except discord.NotFound as e:
+            return e.code in (10007, 10013)  # membro / usuário desconhecido
+        except discord.HTTPException:
+            pass
+        return False
+
+    async def unlink_gone(self):
+        """Desvincula quem saiu enquanto o bot estava desligado."""
+        for row in await self.bot.db.fetchall("SELECT guild_id, user_id, riot_id FROM accounts"):
+            guild = self.bot.get_guild(row["guild_id"])
+            if guild and await self.has_left(guild, row["user_id"]):
+                await self.unlink(row["guild_id"], row["user_id"])
+                log.info("%s não está mais em %s: conta desvinculada", row["riot_id"], guild.name)
+
     # ------------------------------------------------------------ vínculo na entrada (botão "Bora!")
     async def quick_link(self, guild: discord.Guild, member: discord.Member, riot_id: str,
                          retry: bool = True) -> tuple[bool, str]:
@@ -222,8 +254,7 @@ class Lol(commands.Cog):
     @app_commands.command(name="desvincular", description="Remove o vínculo da sua conta da Riot")
     @app_commands.guild_only()
     async def desvincular(self, interaction: discord.Interaction):
-        await self.bot.db.execute("DELETE FROM accounts WHERE guild_id=? AND user_id=?",
-                                  (interaction.guild_id, interaction.user.id))
+        await self.unlink(interaction.guild_id, interaction.user.id)
         await util.update_elo_role(interaction.guild, interaction.user, None)
         await interaction.response.send_message("✅ Conta desvinculada.", ephemeral=True)
 
@@ -288,6 +319,10 @@ class Lol(commands.Cog):
     # ------------------------------------------------------------ rastreador automático
     @tasks.loop(minutes=10)
     async def tracker(self):
+        try:
+            await self.unlink_gone()
+        except Exception:
+            log.exception("Erro conferindo quem saiu do servidor")
         await self.bot.ddragon.ensure()
         rows = await self.bot.db.fetchall("SELECT * FROM accounts")
         for row in rows:
